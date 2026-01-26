@@ -35,18 +35,4 @@ def train_and_save(*, backend: str, data_path: str, out_root: str, cfg: MultiTra
         save_run(result=result, out_dir=str(out_dir), data_path=data_path, cfg=train_cfg)
         return out_dir
 
-    if backend == "dask":
-        from .backends.dask_xgb import train_from_csv_dask, save_run_dask
-
-        result = train_from_csv_dask(data_path=data_path, cfg=cfg)
-        save_run_dask(result=result, out_dir=out_dir)
-        return out_dir
-
-    if backend == "spark":
-        from .backends.spark_mllib import train_from_csv_spark, save_run_spark
-
-        result = train_from_csv_spark(data_path=data_path, cfg=cfg)
-        save_run_spark(result=result, out_dir=out_dir)
-        return out_dir
-
-    raise ValueError(f"Unknown backend: {backend}. Use sklearn|dask|spark.")
+    raise ValueError(f"Unknown backend: {backend}. Use sklearn only.")

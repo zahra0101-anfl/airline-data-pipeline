@@ -9,10 +9,9 @@
 6. [Feature Engineering (pas à pas)](#-feature-engineering-détail)
 7. [Entraînement & Validation](#-entraînement--validation-détail)
 8. [Alerting & Production](#-alerting--production-détail)
-9. [Les 3 backends](#-les-3-backends-détail)
-10. [Installation & Usage](#-installation--usage-complet)
-11. [Code source détaillé](#-code-source-expliqué)
-12. [Dépannage](#-dépannage)
+9. [Installation & Usage](#-installation--usage-complet)
+10. [Code source détaillé](#-code-source-expliqué)
+11. [Dépannage](#-dépannage)
 
 ---
 
@@ -43,14 +42,7 @@ Construire un système qui dit chaque mois : **"AA à New York risque une augmen
 **OUI.** C'est un cas réel (prédiction binaire) qu'on peut :
 - Entraîner (training)
 - Évaluer (validation/test)
-- Comparer différents algos (sklearn vs dask vs spark)
 - Monitorer en production
-
-### Pourquoi 3 backends ?
-Parce que **dans la vraie vie**, les données ne tiennent pas toujours sur 1 ordi :
-- **Sklearn** : ~1M lignes (1 ordi) → bon pour démarrer
-- **Dask** : ~100M lignes (réseau d'ordis) → scale horizontal
-- **Spark** : ~1B lignes (gros cluster) → vraie big data
 
 ### Quel est l'objectif final ?
 - ✅ Données CSV pour l'instant
@@ -452,40 +444,37 @@ Dans ce projet: on choisit cutoff pour avoir min_recall=0.90 (rater seulement 10
 │  Output: train_mask, val_mask, test_mask                │
 └────────────┬─────────────────────────────────────────────┘
              │
-             ├─────────────────────────────────────────────┐
-             │                                             │
-             ↓                                             ↓
-    ┌─────────────────┐                          ┌──────────────────┐
-    │  train.py       │                          │ backends/        │
-    │ (sklearn)       │                          │ dask_xgb.py      │
-    │                 │                          │ spark_mllib.py   │
-    │ • Impute (NaN)  │                          │                  │
-    │ • XGBClassifier │                          │ (même logique)   │
-    │ • Predict proba │                          │                  │
-    │ • Score metrics │                          │                  │
-    └────────┬────────┘                          └────────┬─────────┘
-             │                                             │
-             └─────────────────────────┬───────────────────┘
-                                       ↓
-                    ┌──────────────────────────────┐
-                    │  metrics.py:                 │
-                    │  score_metrics()             │
-                    │  • ROC-AUC, PR-AUC           │
-                    │  • Recall, Precision         │
-                    │                              │
-                    │  thresholds.py:              │
-                    │  choose_cutoff_for_min_missed│
-                    │  • Min recall = 0.90         │
-                    │  • Cutoff choice             │
-                    └──────────┬───────────────────┘
-                               ↓
-                    ┌──────────────────────────────┐
-                    │  models/runs/YYYY..._{backend}│
-                    │  • model.pkl                 │
-                    │  • label_encoder_*.pkl       │
-                    │  • metrics.json              │
-                    └──────────┬───────────────────┘
-                               │
+             ↓
+    ┌─────────────────┐
+    │  train.py       │
+    │ (sklearn)       │
+    │                 │
+    │ • Impute (NaN)  │
+    │ • XGBClassifier │
+    │ • Predict proba │
+    │ • Score metrics │
+    └────────┬────────┘
+             │
+             ↓
+    ┌──────────────────────────────┐
+    │  metrics.py:                 │
+    │  score_metrics()             │
+    │  • ROC-AUC, PR-AUC           │
+    │  • Recall, Precision         │
+    │                              │
+    │  thresholds.py:              │
+    │  choose_cutoff_for_min_missed│
+    │  • Min recall = 0.90         │
+    │  • Cutoff choice             │
+    └──────────┬───────────────────┘
+               ↓
+    ┌──────────────────────────────┐
+    │  models/runs/YYYYMMDD_sklearn│
+    │  • model.pkl                 │
+    │  • label_encoder_*.pkl       │
+    │  • metrics.json              │
+    └──────────┬───────────────────┘
+               │
                                ↓
                     ┌──────────────────────────────┐
                     │  alerting.py: score_month_   │
@@ -931,121 +920,7 @@ Slack reçoit le JSON et l'affiche sous forme lisible → les équipes opératio
 
 ---
 
-## 🚀 LES 3 BACKENDS (DÉTAIL)
-
-### Pourquoi 3 backends ?
-
-```
-Progression en taille:
-
-SKLEARN (1 ordi)
-  ├─ 1M lignes max
-  ├─ 1 CPU core
-  ├─ ~30 secondes
-  └─ Facile à déployer
-
-DASK (petit cluster)
-  ├─ 100M lignes
-  ├─ 10-100 nodes
-  ├─ ~10 secondes
-  └─ Scale horizontal
-
-SPARK (gros cluster)
-  ├─ 1B+ lignes
-  ├─ 100+ nodes
-  ├─ ~5 secondes
-  └─ Production big data
-```
-
-### Backend 1: Sklearn (par défaut)
-
-```python
-# src/yno_ml/train.py
-from xgboost import XGBClassifier
-from sklearn.pipeline import Pipeline
-from sklearn.impute import SimpleImputer
-
-pipe = Pipeline([
-    ("imputer", SimpleImputer(strategy="median")),
-    ("model", XGBClassifier(n_estimators=600, max_depth=5, ...))
-])
-
-pipe.fit(X_train, y_train)
-proba = pipe.predict_proba(X_test)[:, 1]
-```
-
-### Backend 2: Dask
-
-```python
-# src/yno_ml/backends/dask_xgb.py
-from xgboost.dask import DaskXGBClassifier
-from dask.distributed import Client
-
-# Créer un client Dask (cluster local ou distant)
-client = Client(processes=False)  # ou Client("tcp://...:8786")
-
-# Converter data en Dask DataFrames
-X_dd = dd.from_pandas(X_train, npartitions=8)
-y_dd = dd.from_pandas(y_train, npartitions=8)
-
-# Entraîner
-model = DaskXGBClassifier(n_estimators=600, ...)
-model.fit(X_dd, y_dd)
-
-# Prédire
-proba = model.predict_proba(dd.from_pandas(X_test, npartitions=4))
-```
-
-**Avantage:** Dask distribuera l'entraînement sur plusieurs machines.
-
-### Backend 3: Spark MLlib
-
-```python
-# src/yno_ml/backends/spark_mllib.py
-from pyspark.sql import SparkSession
-from pyspark.ml import Pipeline
-from pyspark.ml.feature import VectorAssembler
-from pyspark.ml.classification import GBTClassifier
-
-spark = SparkSession.builder.appName("training").getOrCreate()
-
-# Convertir Pandas → Spark DataFrame
-sdf = spark.createDataFrame(X_train)
-
-# Pipeline Spark
-assembler = VectorAssembler(inputCols=feature_cols, outputCol="features")
-clf = GBTClassifier(featuresCol="features", labelCol="label", maxIter=120, ...)
-
-pipe = Pipeline(stages=[assembler, clf])
-model = pipe.fit(sdf)
-
-# Prédire
-predictions = model.transform(sdf_test)
-```
-
-**Avantage:** Spark est optimisé pour gros data + distribué nativement.
-
-### Comparer les backends
-
-```bash
-# CLI
-python scripts/train.py --backend sklearn
-# Résultat: models/runs/20260124_143022_sklearn/metrics.json
-
-python scripts/train.py --backend dask
-# Résultat: models/runs/20260124_143023_dask/metrics.json
-
-python scripts/train.py --backend spark
-# Résultat: models/runs/20260124_143024_spark/metrics.json
-
-# Comparer
-python -m yno_ml compare --backends sklearn,dask,spark
-# Sortie: reports/backend_comparison.csv
-```
-
----
-
-## 📦 INSTALLATION & USAGE (COMPLET)
+##  INSTALLATION & USAGE (COMPLET)
 
 ### Installation
 
@@ -1069,14 +944,8 @@ pip install -r requirements-optional.txt
 ### Utilisation: Entraîner
 
 ```bash
-# Sklearn (par défaut)
+# Sklearn
 python scripts/train.py --backend sklearn
-
-# Dask
-python scripts/train.py --backend dask --data data/Airline_Delay_Cause_Cpt.csv
-
-# Spark
-python scripts/train.py --backend spark
 
 # Avec options
 python scripts/train.py \
@@ -1106,25 +975,7 @@ python scripts/alert.py \
   --year 2024 \
   --month 7 \
   --cutoff 0.17 \
-  --run-dir models/runs/20260124_143022_dask
-```
-
-### Utilisation: Comparer
-
-```bash
-# Comparer tous les 3
-python -m yno_ml compare --backends sklearn,dask,spark
-
-# Juste sklearn et dask
-python -m yno_ml compare --backends sklearn,dask
-
-# Avec options
-python -m yno_ml compare \
-  --backends sklearn,dask,spark \
-  --data data/Airline_Delay_Cause_Cpt.csv \
-  --out reports/backend_comparison.csv \
-  --target-threshold 0.20 \
-  --min-recall 0.90
+  --run-dir models/runs/20260124_143022_sklearn
 ```
 
 ---
@@ -1368,10 +1219,6 @@ python -c "import pandas as pd; df = pd.read_csv('data/Airline_Delay_Cause_Cpt.c
 ```bash
 # Installer les dépendances optionnelles
 pip install -r requirements-optional.txt
-
-# Ou manuellement:
-pip install 'dask[dataframe]==2025.1.0' distributed
-pip install pyspark==3.5.4
 ```
 
 ---
@@ -1382,8 +1229,8 @@ Ce projet construit un **système de prédiction de retards aériens** avec :
 
 1. **Data**: CSV d'historique de vols (2020-2024)
 2. **Features**: 11 colonnes leak-free (encodages, saisonnalité, lags, moyennes)
-3. **Modèles**: 3 backends (sklearn/dask/spark)
-4. **Métrique s**: ROC-AUC (~0.86), PR-AUC (~0.75), Recall=0.90
+3. **Modèle**: Sklearn + XGBoost
+4. **Métriques**: ROC-AUC (~0.86), PR-AUC (~0.75), Recall=0.90
 5. **Alerting**: CSV + webhook optionnel
 6. **Production**: Peut tourner quotidiennement
 

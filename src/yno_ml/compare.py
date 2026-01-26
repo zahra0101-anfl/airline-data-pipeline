@@ -15,7 +15,7 @@ class CompareConfig:
     data_path: str
     out_root: str = "models/runs"
     out_csv: str = "reports/backend_comparison.csv"
-    backends: tuple[str, ...] = ("sklearn", "dask", "spark")
+    backends: tuple[str, ...] = ("sklearn",)
     train_cfg: MultiTrainConfig = MultiTrainConfig()
 
 

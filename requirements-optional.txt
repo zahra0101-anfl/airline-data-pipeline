@@ -1,18 +1,8 @@
-# Optional dependencies for multi-backend training + integrations
+# Optional dependencies for integrations
 # Install with: pip install -r requirements-optional.txt
-
-# Dask backend (distributed)
-dask[dataframe]==2025.1.0
-distributed==2025.1.0
-dask-ml==2025.1.0
-
-# Spark backend
-pyspark==3.5.4
 
 # MongoDB source (later)
 pymongo==4.10.1
 
 # Notifications (webhook)
 requests==2.31.0
-
-# Note: xgboost is already in requirements.txt; used by sklearn and dask backends.
